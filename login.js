@@ -1,73 +1,25 @@
-// Login page JavaScript - Beginner friendly code
-
-function checkLogin() {
-    // Get the input values
-    var usernameInput = document.querySelector('input[name="username"]');
-    var passwordInput = document.querySelector('input[name="password"]');
-    
-    var username = usernameInput.value;
-    var password = passwordInput.value;
-    
-    // Remove any extra spaces
-    username = username.trim();
-    password = password.trim();
-    
-    // Check if both fields are filled
-    if (username === '' || password === '') {
-        alert('Please fill in both username and password!');
-        return false; // Stop the login
-    }
-    
-    // Check if username and password are long enough
-    if (username.length < 3) {
-        alert('Username must be at least 3 characters long!');
-        return false;
-    }
-    
-    if (password.length < 4) {
-        alert('Password must be at least 4 characters long!');
-        return false;
-    }
-    
-    // If we get here, login is successful
-    alert('Login successful! Welcome ' + username + '!');
-    
-    // Save username for the main page
-    localStorage.setItem('currentUser', username);
-    
-    // Go to main page
-    window.location.href = './main.html';
-    
-    return true;
-}
-
-// Function to clear the form
-function clearForm() {
-    var usernameInput = document.querySelector('input[name="username"]');
-    var passwordInput = document.querySelector('input[name="password"]');
-    var rememberCheckbox = document.querySelector('input[name="rememberme"]');
-    
-    usernameInput.value = '';
-    passwordInput.value = '';
-    rememberCheckbox.checked = false;
-}
-
-// When page loads, add enter key support
-window.onload = function() {
-    var usernameInput = document.querySelector('input[name="username"]');
-    var passwordInput = document.querySelector('input[name="password"]');
-    
-    // If user presses Enter in username field, move to password
-    usernameInput.onkeypress = function(event) {
-        if (event.key === 'Enter') {
-            passwordInput.focus();
-        }
-    };
-    
-    // If user presses Enter in password field, try to login
-    passwordInput.onkeypress = function(event) {
-        if (event.key === 'Enter') {
-            checkLogin();
-        }
-    };
-};
+const form = document.getElementById('loginForm'), status = document.getElementById('status'), mode = document.getElementById('mode'), submit = document.getElementById('submit');
+let creating = false;
+try { if (Profiles.active()) location.replace('./main.html'); } catch { status.textContent='Browser storage is unavailable. Enable it to use this app.'; }
+mode.addEventListener('click', () => {
+  creating = !creating;
+  document.getElementById('formHeading').textContent=creating?'Create your profile.':'Welcome back.';
+  document.getElementById('formDescription').textContent=creating?'Choose a name and local passphrase.':'Open an existing local profile.';
+  document.getElementById('passwordField').autocomplete=creating?'new-password':'current-password';
+  submit.textContent=creating?'Create workspace':'Open workspace';
+  mode.textContent=creating?'Already have a profile? Open it':'New here? Create a local profile';
+  status.textContent='';
+});
+form.addEventListener('reset',()=>{status.textContent='';});
+form.addEventListener('submit',async event=>{
+  event.preventDefault(); status.textContent='';
+  const name=form.elements.username.value.trim(), password=form.elements.password.value;
+  if(name.length<3 || password.length<8){status.textContent='Use at least 3 username characters and 8 passphrase characters.';return;}
+  submit.disabled=true;mode.disabled=true;
+  try {
+    if(creating) await Profiles.create(name,password); else await Profiles.verify(name,password);
+    Profiles.login(name,form.elements.rememberme.checked);
+    form.elements.password.value='';location.replace('./main.html');
+  } catch(err) {status.textContent=err.message || 'Could not open the local profile.';}
+  finally {submit.disabled=false;mode.disabled=false;}
+});
