@@ -1,402 +1,58 @@
-var allTasks = [];
-var filter = 'all';
-var nextId = 1;
-
-window.onload = function() {
-    checkUserLogin();
-    
-    loadTasksFromStorage();
-    displayTasks();
-    updateTaskCounter();
-    
-    var inputBox = document.getElementById('taskInput');
-    if (inputBox) {
-        inputBox.onkeypress = function(event) {
-            if (event.key === 'Enter') {
-                addNewTask();
-            }
-        }
+(() => {
+  const $ = id => document.getElementById(id);
+  let user;
+  try {user=Profiles.active();}catch{}
+  if(!user){location.replace('./index.html');return;}
+  const key = Profiles.taskKey(user.id);
+  let items=[],filter='all', imported=false, blocked=false;
+  const priorities=['low','medium','high'];
+  const validDate=value=>typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '';
+  const normalize=task=>({id:crypto.randomUUID(),text:String(task.text||'').slice(0,200),done:task.done===true,priority:priorities.includes(task.priority)?task.priority:'medium',dueDate:validDate(task.dueDate),createdDate:task.createdDate||new Date().toISOString()});
+  try {
+    const stored=JSON.parse(localStorage.getItem(key)||'null');
+    if(stored){if(!Array.isArray(stored.items)) throw Error(); items=stored.items.map(task=>({...normalize(task),id:typeof task.id==='string'?task.id:crypto.randomUUID()}));imported=stored.imported===true;}
+  }catch{$('status').textContent='Your stored list could not be read. It has not been overwritten.';blocked=true;}
+  $('workspace').hidden=false;
+  $('welcome').textContent='Hello, '+user.name+'.';
+  $('today').textContent=new Intl.DateTimeFormat(undefined,{weekday:'long',month:'long',day:'numeric'}).format(new Date());
+  $('logout').addEventListener('click',()=>{Profiles.logout();location.replace('./index.html');});
+  function save(next, nextImported=imported) {
+    if(blocked){$('status').textContent='Your stored list is unreadable. No data has been overwritten.';return false;}
+    try {localStorage.setItem(key,JSON.stringify({items:next,imported:nextImported}));items=next;imported=nextImported;$('status').textContent='';render();return true;}
+    catch{$('status').textContent='Could not save. Browser storage may be full or unavailable.';return false;}
+  }
+  function visible(){return items.filter(t=>filter==='all'||(filter==='completed'?t.done:!t.done));}
+  function update(id,fields){save(items.map(t=>t.id===id?{...t,...fields}:t));}
+  function move(id,direction){const list=visible(),i=list.findIndex(t=>t.id===id),other=list[i+direction];if(!other)return;const next=[...items],a=next.findIndex(t=>t.id===id),b=next.findIndex(t=>t.id===other.id);[next[a],next[b]]=[next[b],next[a]];save(next);}
+  function daysTo(date){const p=date.split('-').map(Number),now=new Date();return Math.round((Date.UTC(p[0],p[1]-1,p[2])-Date.UTC(now.getFullYear(),now.getMonth(),now.getDate()))/86400000);}
+  function dueText(date){const days=daysTo(date);return days<0?'Overdue by '+(-days)+' day'+(days===-1?'':'s'):days===0?'Due today':days===1?'Due tomorrow':'Due in '+days+' days';}
+  function element(tag,cls,text){const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;}
+  function action(text,label,handler,disabled=false,cls='secondary'){const b=element('button',cls,text);b.type='button';b.setAttribute('aria-label',label);b.disabled=disabled;b.addEventListener('click',handler);return b;}
+  function render(){
+    const list=visible(), container=$('taskList');container.replaceChildren();
+    if(!list.length) container.append(element('p','empty',filter==='completed'?'No completed tasks yet.':filter==='active'?'No active tasks.':'No tasks yet. Add a task to get started.'));
+    for(let i=0;i<list.length;i++){
+      const t=list[i],row=element('div','task-row'+(t.done?' completed':''));row.dataset.priority=t.priority;
+      const check=element('input','task-checkbox');check.type='checkbox';check.checked=t.done;check.setAttribute('aria-label','Complete '+t.text);check.addEventListener('change',()=>update(t.id,{done:check.checked}));
+      const content=element('div');content.append(element('span','task-text',t.text));
+      const meta=t.priority[0].toUpperCase()+t.priority.slice(1)+' priority'+(t.dueDate?' · '+dueText(t.dueDate):'');
+      content.append(element('span','task-meta'+(t.dueDate&&!t.done&&daysTo(t.dueDate)<0?' overdue':''),meta));
+      const controls=element('div','task-controls'),select=element('select');select.setAttribute('aria-label','Priority for '+t.text);
+      for(const value of priorities){const option=element('option','',value[0].toUpperCase()+value.slice(1));option.value=value;select.append(option);}select.value=t.priority;select.addEventListener('change',()=>update(t.id,{priority:select.value}));
+      const date=element('input');date.type='date';date.value=t.dueDate;date.setAttribute('aria-label','Due date for '+t.text);date.addEventListener('change',()=>update(t.id,{dueDate:validDate(date.value)}));
+      controls.append(select,date,action('↑','Move '+t.text+' up',()=>move(t.id,-1),i===0),action('↓','Move '+t.text+' down',()=>move(t.id,1),i===list.length-1),action('Delete','Delete '+t.text,()=>{if(confirm('Delete this task?'))save(items.filter(v=>v.id!==t.id));},false,'delete'));
+      row.append(check,content,controls);container.append(row);
     }
-};
-
-function checkUserLogin() {
-    var currentUser = localStorage.getItem('currentUser');
-    var welcomeElement = document.getElementById('welcomeMessage');
-    
-    if (currentUser && welcomeElement) {
-        welcomeElement.textContent = 'Welcome back, ' + currentUser + '!';
-    }
-}
-
-function logout() {
-    var confirmLogout = confirm('Are you sure you want to logout?');
-    if (confirmLogout) {
-        localStorage.removeItem('currentUser');
-        alert('You have been logged out successfully!');
-        window.location.href = './login.html';
-    }
-}
-
-function moveTaskUp(taskId) {
-    for (var i = 0; i < allTasks.length; i++) {
-        if (allTasks[i].id === taskId) {
-            if (i > 0) {
-                var temp = allTasks[i];
-                allTasks[i] = allTasks[i - 1];
-                allTasks[i - 1] = temp;
-                
-                saveTasksToStorage();
-                displayTasks();
-                updateTaskCounter();
-            }
-            break;
-        }
-    }
-}
-
-function moveTaskDown(taskId) {
-    for (var i = 0; i < allTasks.length; i++) {
-        if (allTasks[i].id === taskId) {
-            if (i < allTasks.length - 1) {
-                var temp = allTasks[i];
-                allTasks[i] = allTasks[i + 1];
-                allTasks[i + 1] = temp;
-                
-                saveTasksToStorage();
-                displayTasks();
-                updateTaskCounter();
-            }
-            break;
-        }
-    }
-}
-
-function changeTaskPriority(taskId, newPriority) {
-    for (var i = 0; i < allTasks.length; i++) {
-        if (allTasks[i].id === taskId) {
-            allTasks[i].priority = newPriority;
-            saveTasksToStorage();
-            displayTasks();
-            updateTaskCounter();
-            break;
-        }
-    }
-}
-
-function changeTaskDueDate(taskId, newDueDate) {
-    for (var i = 0; i < allTasks.length; i++) {
-        if (allTasks[i].id === taskId) {
-            allTasks[i].dueDate = newDueDate;
-            saveTasksToStorage();
-            displayTasks();
-            updateTaskCounter();
-            break;
-        }
-    }
-}
-
-function getPriorityColor(priority) {
-    if (priority === 'high') {
-        return '#ff6b6b';
-    } else if (priority === 'medium') {
-        return '#ffd93d';
-    } else {
-        return '#6bcf7f';
-    }
-}
-
-function getPriorityText(priority) {
-    if (priority === 'high') {
-        return 'High';
-    } else if (priority === 'medium') {
-        return 'Medium';
-    } else {
-        return 'Low';
-    }
-}
-
-function formatDueDate(dueDate) {
-    if (!dueDate) {
-        return '';
-    }
-    
-    var today = new Date();
-    var due = new Date(dueDate);
-    var timeDiff = due.getTime() - today.getTime();
-    var daysDiff = Math.ceil(timeDiff / (1000 * 3600 * 24));
-    
-    if (daysDiff < 0) {
-        return 'Overdue by ' + Math.abs(daysDiff) + ' days';
-    } else if (daysDiff === 0) {
-        return 'Due today';
-    } else if (daysDiff === 1) {
-        return 'Due tomorrow';
-    } else {
-        return 'Due in ' + daysDiff + ' days';
-    }
-}
-
-function addNewTask() {
-    var inputBox = document.getElementById('taskInput');
-    var prioritySelect = document.getElementById('prioritySelect');
-    var dueDateInput = document.getElementById('dueDateInput');
-    
-    var taskText = inputBox.value;
-    var priority = prioritySelect.value;
-    var dueDate = dueDateInput.value;
-    
-    taskText = taskText.trim();
-    if (taskText === '') {
-        alert('Please write something!');
-        return;
-    }
-    
-    var newTask = {
-        id: nextId,
-        text: taskText,
-        done: false,
-        priority: priority,
-        dueDate: dueDate,
-        createdDate: new Date().toISOString()
-    };
-
-    allTasks.unshift(newTask);
-
-    nextId = nextId + 1;
-    
-    inputBox.value = '';
-    prioritySelect.value = 'medium';
-    dueDateInput.value = '';
-    
-    saveTasksToStorage();
-    displayTasks();
-    updateTaskCounter();
-}
-
-function toggleTaskDone(taskId) {
-    for (var i = 0; i < allTasks.length; i++) {
-        if (allTasks[i].id === taskId) {
-            if (allTasks[i].done === true) {
-                allTasks[i].done = false;
-            } else {
-                allTasks[i].done = true;
-            }
-            break;
-        }
-    }
-    
-    saveTasksToStorage();
-    displayTasks();
-    updateTaskCounter();
-}
-
-function deleteTask(taskId) {
-    var answer = confirm('Are you sure you want to delete this task?');
-    
-    if (answer === true) {
-        var newTasks = [];
-        for (var i = 0; i < allTasks.length; i++) {
-            if (allTasks[i].id !== taskId) {
-                newTasks.push(allTasks[i]);
-            }
-        }
-        allTasks = newTasks;
-        
-        saveTasksToStorage();
-        displayTasks();
-        updateTaskCounter();
-    }
-}
-
-function changeFilter(newFilter) {
-    filter = newFilter;
-    var allFilterButtons = document.querySelectorAll('.filter-btn');
-    for (var i = 0; i < allFilterButtons.length; i++) {
-        allFilterButtons[i].classList.remove('active');
-    }
-    if (newFilter === 'all') {
-        document.getElementById('allBtn').classList.add('active');
-    } else if (newFilter === 'active') {
-        document.getElementById('activeBtn').classList.add('active');
-    } else if (newFilter === 'completed') {
-        document.getElementById('completedBtn').classList.add('active');
-    }
-    
-    displayTasks();
-}
-function displayTasks() {
-    var taskContainer = document.getElementById('taskList');
-    var tasksToShow = [];
-    if (filter === 'all') {
-        tasksToShow = allTasks;
-    } else if (filter === 'active') {
-        for (var i = 0; i < allTasks.length; i++) {
-            if (allTasks[i].done === false) {
-                tasksToShow.push(allTasks[i]);
-            }
-        }
-    } else if (filter === 'completed') {
-        for (var i = 0; i < allTasks.length; i++) {
-            if (allTasks[i].done === true) {
-                tasksToShow.push(allTasks[i]);
-            }
-        }
-    }
-    
-    if (tasksToShow.length === 0) {
-        var message = '';
-        if (filter === 'all') {
-            message = 'No tasks yet. Add a task to start!';
-        } else if (filter === 'active') {
-            message = 'No active tasks!';
-        } else {
-            message = 'No completed tasks yet!';
-        }
-        taskContainer.innerHTML = '<div class="empty-message">' + message + '</div>';
-        return;
-    }
-    var html = '';
-    for (var i = 0; i < tasksToShow.length; i++) {
-        var task = tasksToShow[i];
-        var taskClass = 'task-item';
-        var checkedText = '';
-        
-        if (!task.priority) {
-            task.priority = 'medium';
-        }
-        if (!task.dueDate) {
-            task.dueDate = '';
-        }
-        
-        if (task.done === true) {
-            taskClass = taskClass + ' completed';
-            checkedText = 'checked';
-        }
-        
-        var priorityColor = getPriorityColor(task.priority);
-        var priorityText = getPriorityText(task.priority);
-        var dueDateText = formatDueDate(task.dueDate);
-        var dueDateClass = '';
-        
-        if (task.dueDate && !task.done) {
-            var today = new Date();
-            var due = new Date(task.dueDate);
-            if (due < today) {
-                dueDateClass = 'overdue';
-            }
-        }
-        
-        html = html + '<div class="' + taskClass + '">';
-        html = html + '<input type="checkbox" class="task-checkbox" ' + checkedText + ' onchange="toggleTaskDone(' + task.id + ')">';
-        
-        html = html + '<div class="priority-indicator" style="background-color: ' + priorityColor + '" title="' + priorityText + ' Priority"></div>';
-        
-        html = html + '<div class="task-content">';
-        html = html + '<div class="task-text">' + cleanText(task.text) + '</div>';
-        
-        if (dueDateText) {
-            html = html + '<div class="due-date ' + dueDateClass + '">' + dueDateText + '</div>';
-        }
-        html = html + '</div>';
-        
-        html = html + '<div class="task-controls">';
-        
-        html = html + '<select class="priority-select" onchange="changeTaskPriority(' + task.id + ', this.value)">';
-        html = html + '<option value="low"' + (task.priority === 'low' ? ' selected' : '') + '>Low</option>';
-        html = html + '<option value="medium"' + (task.priority === 'medium' ? ' selected' : '') + '>Medium</option>';
-        html = html + '<option value="high"' + (task.priority === 'high' ? ' selected' : '') + '>High</option>';
-        html = html + '</select>';
-        
-        html = html + '<input type="date" class="due-date-input" value="' + (task.dueDate || '') + '" onchange="changeTaskDueDate(' + task.id + ', this.value)">';
-        
-        if (i > 0) {
-            html = html + '<button class="move-btn move-up" onclick="moveTaskUp(' + task.id + ')" title="Move Up">⬆</button>';
-        }
-        if (i < tasksToShow.length - 1) {
-            html = html + '<button class="move-btn move-down" onclick="moveTaskDown(' + task.id + ')" title="Move Down">⬇</button>';
-        }
-        
-        html = html + '<button class="delete-btn" onclick="deleteTask(' + task.id + ')">Delete</button>';
-        html = html + '</div>';
-        html = html + '</div>';
-    }
-    taskContainer.innerHTML = html;
-}
-
-function updateTaskCounter() {
-    var activeTasks = [];
-    var completedTasks = [];
-    for (var i = 0; i < allTasks.length; i++) {
-        if (allTasks[i].done === false) {
-            activeTasks.push(allTasks[i]);
-        } else {
-            completedTasks.push(allTasks[i]);
-        }
-    }
-    var counter = document.getElementById('taskCount');
-    var activeCount = activeTasks.length;
-    
-    if (activeCount === 1) {
-        counter.textContent = '1 task left';
-    } else {
-        counter.textContent = activeCount + ' tasks left';
-    }
-    var clearButton = document.getElementById('clearBtn');
-    if (completedTasks.length === 0) {
-        clearButton.disabled = true;
-    } else {
-        clearButton.disabled = false;
-    }
-}
-function clearAllCompleted() {
-    var completedCount = 0;
-    for (var i = 0; i < allTasks.length; i++) {
-        if (allTasks[i].done === true) {
-            completedCount = completedCount + 1;
-        }
-    }
-    if (completedCount === 0) {
-        return;
-    }
-    var answer = confirm('Delete all ' + completedCount + ' completed tasks?');
-    if (answer === true) {
-        var activeTasks = [];
-        for (var i = 0; i < allTasks.length; i++) {
-            if (allTasks[i].done === false) {
-                activeTasks.push(allTasks[i]);
-            }
-        }
-        allTasks = activeTasks;
-        
-        saveTasksToStorage();
-        displayTasks();
-        updateTaskCounter();
-    }
-}
-function saveTasksToStorage() {
-    if (typeof(Storage) !== "undefined") {
-        var tasksText = JSON.stringify(allTasks);
-        var idText = nextId.toString();
-        localStorage.setItem('myTodoTasks', tasksText);
-        localStorage.setItem('myTodoId', idText);
-    }
-}
-
-function loadTasksFromStorage() {
-    if (typeof(Storage) !== "undefined") {
-        var savedTasks = localStorage.getItem('myTodoTasks');
-        var savedId = localStorage.getItem('myTodoId');
-        if (savedTasks !== null) {
-            allTasks = JSON.parse(savedTasks);
-        }
-        if (savedId !== null) {
-            nextId = parseInt(savedId);
-        }
-    }
-}
-
-function cleanText(text) {
-    var tempDiv = document.createElement('div');
-    tempDiv.textContent = text;
-    return tempDiv.innerHTML;
-}
+    const complete=items.filter(t=>t.done).length, active=items.length-complete;
+    $('activeCount').textContent=active;$('completedCount').textContent=complete;$('taskCount').textContent=active+' task'+(active===1?'':'s')+' left';$('clearBtn').disabled=complete===0;
+    let old=[];try{old=JSON.parse(localStorage.getItem('myTodoTasks')||'[]');}catch{}
+    $('legacy').hidden=imported||!Array.isArray(old)||!old.length;
+  }
+  $('taskForm').addEventListener('submit',event=>{event.preventDefault();const text=$('taskInput').value.trim();if(!text){$('status').textContent='Please enter a task.';return;}const t=normalize({text,priority:$('prioritySelect').value,dueDate:$('dueDateInput').value});if(save([t,...items])){$('taskForm').reset();$('taskInput').focus();}});
+  document.querySelectorAll('[data-filter]').forEach(b=>b.addEventListener('click',()=>{filter=b.dataset.filter;document.querySelectorAll('[data-filter]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));render();}));
+  $('clearBtn').addEventListener('click',()=>{if(items.some(t=>t.done)&&confirm('Clear completed tasks?'))save(items.filter(t=>!t.done));});
+  $('importLegacy').addEventListener('click',()=>{try{const old=JSON.parse(localStorage.getItem('myTodoTasks')||'[]');if(Array.isArray(old)&&old.length&&confirm('Copy these previous tasks into this local profile?'))save([...items,...old.filter(t=>t&&typeof t.text==='string').map(normalize)],true);}catch{$('status').textContent='Could not read previous tasks.';}});
+  // A change to the active remembered session in another tab must not write into the wrong profile.
+  window.addEventListener('storage',event=>{if(event.key==='todo:v2:session' || event.key===key) location.reload();});
+  render();
+})();
